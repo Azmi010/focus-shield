@@ -1,0 +1,66 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*' # Triggers when you push a tag starting with 'v', e.g. v1.0.0
+
+jobs:
+  build:
+    name: Build Flutter APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Java Development Kit (JDK)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          # You can specify flutter-version if needed, or leave it blank to fetch the latest stable
+
+      - name: Get Dependencies
+        run: flutter pub get
+
+      - name: Build Release APK
+        run: |
+          # Build a fat APK containing both arm64-v8a and armeabi-v7a architectures
+          flutter build apk --release
+
+      - name: Rename APK for Release
+        run: |
+          mv build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/FocusShield-release.apk
+
+      - name: Create GitHub Release
+        id: create_release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/app/outputs/flutter-apk/FocusShield-release.apk
+          name: Release ${{ github.ref_name }}
+          body: |
+            ## Focus Shield Release ${{ github.ref_name }}
+            
+            Unduh file APK di bawah ini untuk mencoba aplikasi Focus Shield pada perangkat Android Anda.
+            
+            ### Fitur Utama:
+            - **Proteksi Screen Time**: Batasi penggunaan layar harian dengan andal.
+            - **Layar Pemblokir Otomatis**: Memblokir penuh akses HP saat batas waktu habis.
+            - **Akses Darurat PIN**: Tambahkan 15 menit ekstra atau buka penuh hari ini dengan PIN rahasia.
+            - **Mode Latar Belakang (Foreground Service)**: Tetap berjalan memantau screen time meski aplikasi utama ditutup.
+            
+            ### Petunjuk Instalasi:
+            1. Download berkas `FocusShield-release.apk` di bawah.
+            2. Izinkan instalasi dari sumber tidak dikenal di HP Android Anda.
+            3. Buka aplikasi, berikan izin **Tampil di atas aplikasi lain (Overlay)** dan **Akses data penggunaan (Usage Access)**.
+            4. Atur batas waktu dan aktifkan proteksi!
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

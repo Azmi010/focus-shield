@@ -1,0 +1,11 @@
+{
+  "@@locale": "en",
+  "appTitle": "Focus Shield",
+  "@appTitle": {
+    "description": "The title of the application"
+  },
+  "loading": "Loading...",
+  "@loading": {
+    "description": "Loading text"
+  }
+}

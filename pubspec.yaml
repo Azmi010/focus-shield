@@ -1,0 +1,40 @@
+name: focus_shield
+description: "A Flutter mobile application to manage screen time and block phone usage."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.7
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+  # UI
+  cupertino_icons: ^1.0.8
+  flutter_dropdown_alert: ^1.0.7
+  form_builder_validators: ^11.1.1
+  google_fonts: ^8.0.2
+
+  # Navigation & DI
+  flutter_modular: ^6.3.4
+
+  # Utils
+  intl: any
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^6.0.0
+
+flutter:
+  generate: true
+  uses-material-design: true
+
+  assets:
+    - assets/png/
+    - assets/svg/

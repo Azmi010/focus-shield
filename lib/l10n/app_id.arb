@@ -1,0 +1,11 @@
+{
+  "@@locale": "id",
+  "appTitle": "Focus Shield",
+  "@appTitle": {
+    "description": "Judul aplikasi"
+  },
+  "loading": "Memuat...",
+  "@loading": {
+    "description": "Teks loading"
+  }
+}
