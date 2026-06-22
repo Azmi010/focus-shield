@@ -19,13 +19,17 @@ class MainActivity : FlutterActivity() {
 
     private val timeUpdateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            val limitType = intent.getStringExtra("limitType") ?: "daily"
             val secondsToday = intent.getIntExtra("secondsToday", 0)
+            val secondsWeek = intent.getIntExtra("secondsWeek", 0)
             val limitSeconds = intent.getIntExtra("limitSeconds", 60 * 60)
             val isLocked = intent.getBooleanExtra("isLocked", false)
 
             runOnUiThread {
                 methodChannel?.invokeMethod("onTimeUpdate", mapOf(
+                    "limitType" to limitType,
                     "secondsToday" to secondsToday,
+                    "secondsWeek" to secondsWeek,
                     "limitSeconds" to limitSeconds,
                     "isLocked" to isLocked
                 ))
@@ -40,21 +44,31 @@ class MainActivity : FlutterActivity() {
         methodChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "startService" -> {
+                    val limitType = call.argument<String>("limitType") ?: "daily"
                     val limitMinutes = call.argument<Int>("limitMinutes") ?: 60
+                    val limitHours = call.argument<Int>("limitHours") ?: 60
                     val pin = call.argument<String>("pin") ?: "1234"
                     
                     // Save state
                     val sharedPref = getSharedPreferences("FocusShieldPrefs", Context.MODE_PRIVATE)
                     sharedPref.edit().apply {
                         putBoolean("service_enabled", true)
+                        putString("limit_type", limitType)
                         putInt("original_limit_minutes", limitMinutes)
-                        putInt("limit_seconds", limitMinutes * 60)
+                        putInt("limit_hours_weekly", limitHours)
                         putString("unlock_pin", pin)
+                        if (limitType == "weekly") {
+                            putInt("limit_seconds", limitHours * 60 * 60)
+                        } else {
+                            putInt("limit_seconds", limitMinutes * 60)
+                        }
                         apply()
                     }
 
                     val serviceIntent = Intent(this, ScreenTimeService::class.java).apply {
+                        putExtra("limitType", limitType)
                         putExtra("limitMinutes", limitMinutes)
+                        putExtra("limitHours", limitHours)
                         putExtra("pin", pin)
                     }
 
@@ -92,27 +106,51 @@ class MainActivity : FlutterActivity() {
                 }
                 "getScreenTimeToday" -> {
                     val sharedPref = getSharedPreferences("FocusShieldPrefs", Context.MODE_PRIVATE)
+                    val limitType = sharedPref.getString("limit_type", "daily") ?: "daily"
                     val secondsToday = sharedPref.getInt("seconds_today", 0)
+                    val secondsWeek = sharedPref.getInt("seconds_week", 0)
                     val limitSeconds = sharedPref.getInt("limit_seconds", 60 * 60)
-                    val isLocked = secondsToday >= limitSeconds
+                    val isLocked = if (limitType == "weekly") {
+                        secondsWeek >= limitSeconds
+                    } else {
+                        secondsToday >= limitSeconds
+                    }
                     result.success(mapOf(
+                        "limitType" to limitType,
                         "secondsToday" to secondsToday,
+                        "secondsWeek" to secondsWeek,
                         "limitSeconds" to limitSeconds,
                         "isLocked" to isLocked
                     ))
                 }
                 "updateLimit" -> {
-                    val limitMinutes = call.argument<Int>("limitMinutes") ?: 60
+                    val limitType = call.argument<String>("limitType") ?: "daily"
+                    val limitMinutes = call.argument<Int>("limitMinutes")
+                    val limitHours = call.argument<Int>("limitHours")
                     val sharedPref = getSharedPreferences("FocusShieldPrefs", Context.MODE_PRIVATE)
                     sharedPref.edit().apply {
-                        putInt("original_limit_minutes", limitMinutes)
-                        putInt("limit_seconds", limitMinutes * 60)
+                        putString("limit_type", limitType)
+                        if (limitMinutes != null) {
+                            putInt("original_limit_minutes", limitMinutes)
+                        }
+                        if (limitHours != null) {
+                            putInt("limit_hours_weekly", limitHours)
+                        }
+                        if (limitType == "weekly") {
+                            val hours = limitHours ?: sharedPref.getInt("limit_hours_weekly", 60)
+                            putInt("limit_seconds", hours * 60 * 60)
+                        } else {
+                            val mins = limitMinutes ?: sharedPref.getInt("original_limit_minutes", 60)
+                            putInt("limit_seconds", mins * 60)
+                        }
                         apply()
                     }
                     
                     if (isServiceRunning(ScreenTimeService::class.java)) {
                         val serviceIntent = Intent(this, ScreenTimeService::class.java).apply {
-                            putExtra("limitMinutes", limitMinutes)
+                            putExtra("limitType", limitType)
+                            if (limitMinutes != null) putExtra("limitMinutes", limitMinutes)
+                            if (limitHours != null) putExtra("limitHours", limitHours)
                         }
                         startService(serviceIntent)
                     }
@@ -133,12 +171,23 @@ class MainActivity : FlutterActivity() {
                 }
                 "resetScreenTime" -> {
                     val seconds = call.argument<Int>("seconds") ?: 0
+                    val limitTypeInput = call.argument<String>("limitType")
                     val sharedPref = getSharedPreferences("FocusShieldPrefs", Context.MODE_PRIVATE)
-                    sharedPref.edit().putInt("seconds_today", seconds).apply()
+                    val limitType = limitTypeInput ?: sharedPref.getString("limit_type", "daily") ?: "daily"
+                    
+                    sharedPref.edit().apply {
+                        if (limitType == "weekly") {
+                            putInt("seconds_week", seconds)
+                        } else {
+                            putInt("seconds_today", seconds)
+                        }
+                        apply()
+                    }
 
                     if (isServiceRunning(ScreenTimeService::class.java)) {
                         val serviceIntent = Intent(this, ScreenTimeService::class.java).apply {
                             putExtra("setSeconds", seconds)
+                            putExtra("limitType", limitType)
                         }
                         startService(serviceIntent)
                     }

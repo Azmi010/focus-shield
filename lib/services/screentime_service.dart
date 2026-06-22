@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 class ScreenTimeService {
   static const MethodChannel _channel = MethodChannel('com.lomba.focusshield/screentime');
@@ -8,13 +9,10 @@ class ScreenTimeService {
   static final StreamController<Map<String, dynamic>> _timeUpdateController = 
       StreamController<Map<String, dynamic>>.broadcast();
 
-  /// Stream of screen time updates.
-  /// Emits maps containing `secondsToday` (int), `limitSeconds` (int), and `isLocked` (bool).
   static Stream<Map<String, dynamic>> get onTimeUpdate => _timeUpdateController.stream;
 
   static bool _isInitialized = false;
 
-  /// Initializes the MethodChannel call handler to receive updates from Native Android.
   static void init() {
     if (_isInitialized) return;
     _channel.setMethodCallHandler((MethodCall call) async {
@@ -29,11 +27,18 @@ class ScreenTimeService {
   }
 
   /// Starts the background tracking service.
-  static Future<bool> startService({required int limitMinutes, required String pin}) async {
+  static Future<bool> startService({
+    required int limitMinutes,
+    required String pin,
+    String limitType = 'daily',
+    int limitHours = 60,
+  }) async {
     if (!Platform.isAndroid) return false;
     try {
       final bool? result = await _channel.invokeMethod<bool>('startService', {
+        'limitType': limitType,
         'limitMinutes': limitMinutes,
+        'limitHours': limitHours,
         'pin': pin,
       });
       return result ?? false;
@@ -81,7 +86,7 @@ class ScreenTimeService {
     try {
       await _channel.invokeMethod('requestOverlayPermission');
     } on PlatformException catch (e) {
-      print("Failed to request overlay permission: ${e.message}");
+      debugPrint("Failed to request overlay permission: ${e.message}");
     }
   }
 
@@ -102,12 +107,10 @@ class ScreenTimeService {
     try {
       await _channel.invokeMethod('requestUsageStatsPermission');
     } on PlatformException catch (e) {
-      print("Failed to request usage stats permission: ${e.message}");
+      debugPrint("Failed to request usage stats permission: ${e.message}");
     }
   }
 
-  /// Retrieves the today's screen time tracked so far.
-  /// Returns a map with `secondsToday` (int), `limitSeconds` (int), and `isLocked` (bool).
   static Future<Map<String, dynamic>> getScreenTimeToday() async {
     if (!Platform.isAndroid) {
       return {'secondsToday': 0, 'limitSeconds': 3600, 'isLocked': false};
@@ -119,17 +122,19 @@ class ScreenTimeService {
         return Map<String, dynamic>.from(result);
       }
     } on PlatformException catch (e) {
-      print("Failed to get screen time: ${e.message}");
+      debugPrint("Failed to get screen time: ${e.message}");
     }
     return {'secondsToday': 0, 'limitSeconds': 3600, 'isLocked': false};
   }
 
-  /// Dynamically updates the daily limit.
-  static Future<bool> updateLimit(int limitMinutes) async {
+  /// Dynamically updates the daily/weekly limit.
+  static Future<bool> updateLimit(int limit, {String limitType = 'daily'}) async {
     if (!Platform.isAndroid) return false;
     try {
       final bool? result = await _channel.invokeMethod<bool>('updateLimit', {
-        'limitMinutes': limitMinutes,
+        'limitType': limitType,
+        if (limitType == 'weekly') 'limitHours': limit,
+        if (limitType == 'daily') 'limitMinutes': limit,
       });
       return result ?? false;
     } on PlatformException catch (_) {
@@ -150,12 +155,12 @@ class ScreenTimeService {
     }
   }
 
-  /// Resets the current today's screen time counter back to 0 or a specific seconds value.
-  static Future<bool> resetScreenTime({int seconds = 0}) async {
+  static Future<bool> resetScreenTime({int seconds = 0, String? limitType}) async {
     if (!Platform.isAndroid) return false;
     try {
       final bool? result = await _channel.invokeMethod<bool>('resetScreenTime', {
         'seconds': seconds,
+        if (limitType != null) 'limitType': limitType,
       });
       return result ?? false;
     } on PlatformException catch (_) {

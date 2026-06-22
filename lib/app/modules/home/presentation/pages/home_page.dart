@@ -23,14 +23,17 @@ class _HomePageState extends State<HomePage>
   bool _hasUsageStatsPermission = false;
 
   int _secondsToday = 0;
+  int _secondsWeek = 0;
   int _limitSeconds = 60 * 60;
+  String _limitType = "daily";
+  int _limitMinutesDaily = 60;
+  int _limitHoursWeekly = 60;
   String _currentPin = "1234";
   bool _isInteractingWithSlider = false;
 
   StreamSubscription<Map<String, dynamic>>? _timeSubscription;
   Timer? _statusTimer;
 
-  // Animation controller for progress gauge
   late AnimationController _radialController;
 
   @override
@@ -43,24 +46,29 @@ class _HomePageState extends State<HomePage>
       duration: const Duration(milliseconds: 800),
     );
 
-    // Initial check
     _checkStatusAndPermissions();
 
-    // Listen to real-time events from native Kotlin Service
     _timeSubscription = ScreenTimeService.onTimeUpdate.listen((data) {
       if (mounted) {
         setState(() {
           _secondsToday = data['secondsToday'] ?? 0;
+          _secondsWeek = data['secondsWeek'] ?? 0;
+          _limitType = data['limitType'] ?? "daily";
+          
           if (!_isInteractingWithSlider) {
             _limitSeconds = data['limitSeconds'] ?? 3600;
-            // Ensure limit is at least 10s to prevent divide by zero
             if (_limitSeconds < 10) _limitSeconds = 10;
+            
+            if (_limitType == "weekly") {
+              _limitHoursWeekly = _limitSeconds ~/ 3600;
+            } else {
+              _limitMinutesDaily = _limitSeconds ~/ 60;
+            }
           }
         });
       }
     });
 
-    // Check status periodically (every 3 seconds) to automatically detect permission changes
     _statusTimer = Timer.periodic(const Duration(seconds: 3), (timer) {
       _checkStatusAndPermissions();
     });
@@ -88,9 +96,18 @@ class _HomePageState extends State<HomePage>
 
         if (!_isServiceRunning || _secondsToday == 0) {
           _secondsToday = timeData['secondsToday'] ?? 0;
+          _secondsWeek = timeData['secondsWeek'] ?? 0;
+          _limitType = timeData['limitType'] ?? "daily";
+          
           if (!_isInteractingWithSlider) {
             _limitSeconds = timeData['limitSeconds'] ?? 3600;
             if (_limitSeconds < 10) _limitSeconds = 10;
+            
+            if (_limitType == "weekly") {
+              _limitHoursWeekly = _limitSeconds ~/ 3600;
+            } else {
+              _limitMinutesDaily = _limitSeconds ~/ 60;
+            }
           }
         }
       });
@@ -124,9 +141,10 @@ class _HomePageState extends State<HomePage>
         return;
       }
 
-      final limitMinutes = _limitSeconds ~/ 60;
       final success = await ScreenTimeService.startService(
-        limitMinutes: limitMinutes == 0 ? 1 : limitMinutes,
+        limitMinutes: _limitMinutesDaily == 0 ? 1 : _limitMinutesDaily,
+        limitHours: _limitHoursWeekly == 0 ? 1 : _limitHoursWeekly,
+        limitType: _limitType,
         pin: _currentPin,
       );
 
@@ -152,15 +170,39 @@ class _HomePageState extends State<HomePage>
     }
   }
 
-  Future<void> _changeLimit(int newLimitMinutes, {bool updateNative = true}) async {
-    if (newLimitMinutes < 1) newLimitMinutes = 1;
+  Future<void> _changeLimit(int newValue, {bool updateNative = true}) async {
+    if (newValue < 1) newValue = 1;
     setState(() {
-      _limitSeconds = newLimitMinutes * 60;
+      if (_limitType == "weekly") {
+        _limitHoursWeekly = newValue;
+        _limitSeconds = newValue * 60 * 60;
+      } else {
+        _limitMinutesDaily = newValue;
+        _limitSeconds = newValue * 60;
+      }
     });
 
     if (updateNative) {
-      await ScreenTimeService.updateLimit(newLimitMinutes);
+      await ScreenTimeService.updateLimit(newValue, limitType: _limitType);
     }
+  }
+
+  Future<void> _updateLimitType(String newType) async {
+    if (newType == _limitType) return;
+    
+    setState(() {
+      _limitType = newType;
+      if (newType == "weekly") {
+        _limitSeconds = _limitHoursWeekly * 60 * 60;
+      } else {
+        _limitSeconds = _limitMinutesDaily * 60;
+      }
+    });
+
+    await ScreenTimeService.updateLimit(
+      newType == "weekly" ? _limitHoursWeekly : _limitMinutesDaily,
+      limitType: newType,
+    );
   }
 
   Future<void> _changePinDialog() async {
@@ -250,8 +292,6 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-
-
   // Simulations
   Future<void> _simulateLock() async {
     // Check permission first
@@ -265,26 +305,42 @@ class _HomePageState extends State<HomePage>
     // Stop service first if running to clear previous timer variables
     await ScreenTimeService.stopService();
 
-    // Start with 1 minute limit (60 seconds)
-    await ScreenTimeService.startService(limitMinutes: 1, pin: _currentPin);
+    // Set seconds elapsed to 50 seconds in SharedPreferences first, meaning only 10 seconds remain!
+    await ScreenTimeService.resetScreenTime(seconds: 50, limitType: "daily");
 
-    // Set seconds elapsed to 50 seconds, meaning only 10 seconds remain!
-    await ScreenTimeService.resetScreenTime(seconds: 50);
+    // Start with 1 minute limit (60 seconds)
+    await ScreenTimeService.startService(
+      limitMinutes: 1, 
+      pin: _currentPin, 
+      limitType: "daily",
+      limitHours: 1
+    );
 
     setState(() {
       _isServiceRunning = true;
+      _limitType = "daily";
       _secondsToday = 50;
       _limitSeconds = 60;
     });
   }
 
   Future<void> _resetCounter() async {
-    await ScreenTimeService.resetScreenTime(seconds: 0);
+    await ScreenTimeService.resetScreenTime(seconds: 0, limitType: _limitType);
     if (!mounted) return;
     setState(() {
-      _secondsToday = 0;
+      if (_limitType == "weekly") {
+        _secondsWeek = 0;
+      } else {
+        _secondsToday = 0;
+      }
     });
-    AppSnackbar.show(context, message: "Waktu penggunaan hari ini di-reset ke 0.", isSuccess: true);
+    AppSnackbar.show(
+      context, 
+      message: _limitType == "weekly" 
+          ? "Waktu penggunaan minggu ini di-reset ke 0."
+          : "Waktu penggunaan hari ini di-reset ke 0.", 
+      isSuccess: true
+    );
   }
 
   String _formatDuration(int totalSeconds) {
@@ -296,7 +352,7 @@ class _HomePageState extends State<HomePage>
     final String minutesStr = minutes.toString().padLeft(2, '0');
     final String secondsStr = seconds.toString().padLeft(2, '0');
 
-    if (hours > 0) {
+    if (hours > 0 || _limitType == "weekly") {
       return "$hoursStr:$minutesStr:$secondsStr";
     }
     return "$minutesStr:$secondsStr";
@@ -304,13 +360,14 @@ class _HomePageState extends State<HomePage>
 
   @override
   Widget build(BuildContext context) {
-    final double percent = (_secondsToday / _limitSeconds).clamp(0.0, 1.0);
-    final int remainingSeconds = (_limitSeconds - _secondsToday).clamp(
+    final bool isWeekly = _limitType == "weekly";
+    final int activeSeconds = isWeekly ? _secondsWeek : _secondsToday;
+    final double percent = (activeSeconds / _limitSeconds).clamp(0.0, 1.0);
+    final int remainingSeconds = (_limitSeconds - activeSeconds).clamp(
       0,
       _limitSeconds,
     );
 
-    // Dynamic gradient color for the gauge based on percentage
     Color progressColor = AppColors.primaryColor;
     if (percent > 0.8) {
       progressColor = AppColors.errorColor;
@@ -355,8 +412,8 @@ class _HomePageState extends State<HomePage>
             // Radial Gauge Container
             RadialGauge(
               percentage: percent,
-              subtitleText: _isServiceRunning ? "TERPAKAI" : "TIDAK AKTIF",
-              centerText: _formatDuration(_secondsToday),
+              subtitleText: _isServiceRunning ? (isWeekly ? "MINGGUAN" : "TERPAKAI") : "TIDAK AKTIF",
+              centerText: _formatDuration(activeSeconds),
               bottomText: "Batas: ${_formatDuration(_limitSeconds)}",
               progressColor: progressColor,
             ),
@@ -493,19 +550,49 @@ class _HomePageState extends State<HomePage>
                     ),
                     const SizedBox(height: 16),
 
-                    // Daily limit slider
+                    // Limit Type Tab Selector
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: AppColors.pageBackground,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _buildTypeTab(
+                              label: "Harian",
+                              isActive: !isWeekly,
+                              onTap: () => _updateLimitType("daily"),
+                            ),
+                          ),
+                          Expanded(
+                            child: _buildTypeTab(
+                              label: "Mingguan",
+                              isActive: isWeekly,
+                              onTap: () => _updateLimitType("weekly"),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+
+                    // Limit Slider Info
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          "Batas Harian",
+                          isWeekly ? "Batas Mingguan" : "Batas Harian",
                           style: GoogleFonts.poppins(
                             fontWeight: FontWeight.w500,
                             color: AppColors.textColorSecondary,
                           ),
                         ),
                         Text(
-                          "${_limitSeconds ~/ 60} Menit",
+                          isWeekly
+                              ? "${_limitSeconds ~/ 3600} Jam"
+                              : "${_limitSeconds ~/ 60} Menit",
                           style: GoogleFonts.poppins(
                             fontWeight: FontWeight.bold,
                             color: AppColors.primaryColor,
@@ -514,10 +601,12 @@ class _HomePageState extends State<HomePage>
                       ],
                     ),
                     Slider(
-                      value: (_limitSeconds ~/ 60).toDouble().clamp(1.0, 480.0),
+                      value: isWeekly
+                          ? (_limitSeconds ~/ 3600).toDouble().clamp(1.0, 168.0)
+                          : (_limitSeconds ~/ 60).toDouble().clamp(1.0, 480.0),
                       min: 1,
-                      max: 480,
-                      divisions: 479,
+                      max: isWeekly ? 168 : 480,
+                      divisions: isWeekly ? 167 : 479,
                       activeColor: AppColors.primaryColor,
                       inactiveColor: AppColors.borderColor,
                       onChangeStart: (val) {
@@ -527,7 +616,7 @@ class _HomePageState extends State<HomePage>
                         _changeLimit(val.toInt(), updateNative: false);
                       },
                       onChangeEnd: (val) async {
-                        await ScreenTimeService.updateLimit(val.toInt());
+                        await ScreenTimeService.updateLimit(val.toInt(), limitType: _limitType);
                         Future.delayed(const Duration(milliseconds: 1200), () {
                           if (mounted) {
                             setState(() {
@@ -538,15 +627,22 @@ class _HomePageState extends State<HomePage>
                       },
                     ),
 
-                    // Quick minutes buttons
+                    // Quick adjustment buttons
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        _buildQuickTimeButton(label: "-30m", minutes: -30),
-                        _buildQuickTimeButton(label: "-10m", minutes: -10),
-                        _buildQuickTimeButton(label: "+10m", minutes: 10),
-                        _buildQuickTimeButton(label: "+30m", minutes: 30),
-                      ],
+                      children: isWeekly
+                          ? [
+                              _buildQuickTimeButton(label: "-10j", value: -10),
+                              _buildQuickTimeButton(label: "-2j", value: -2),
+                              _buildQuickTimeButton(label: "+2j", value: 2),
+                              _buildQuickTimeButton(label: "+10j", value: 10),
+                            ]
+                          : [
+                              _buildQuickTimeButton(label: "-30m", value: -30),
+                              _buildQuickTimeButton(label: "-10m", value: -10),
+                              _buildQuickTimeButton(label: "+10m", value: 10),
+                              _buildQuickTimeButton(label: "+30m", value: 30),
+                            ],
                     ),
 
                     const Divider(height: 32),
@@ -751,14 +847,15 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  Widget _buildQuickTimeButton({required String label, required int minutes}) {
+  Widget _buildQuickTimeButton({required String label, required int value}) {
     return InkWell(
       onTap: () async {
         setState(() {
           _isInteractingWithSlider = true;
         });
-        final currentMinutes = _limitSeconds ~/ 60;
-        await _changeLimit(currentMinutes + minutes);
+        final isWeekly = _limitType == "weekly";
+        final currentValue = isWeekly ? (_limitSeconds ~/ 3600) : (_limitSeconds ~/ 60);
+        await _changeLimit(currentValue + value);
         
         Future.delayed(const Duration(milliseconds: 1200), () {
           if (mounted) {
@@ -782,6 +879,38 @@ class _HomePageState extends State<HomePage>
             fontWeight: FontWeight.bold,
             fontSize: 12,
             color: AppColors.primaryColor,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTypeTab({required String label, required bool isActive, required VoidCallback onTap}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: isActive ? AppColors.cardColors : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          boxShadow: isActive
+              ? [
+                  BoxShadow(
+                    color: AppColors.shadowColor.withAlpha(20),
+                    blurRadius: 4,
+                    offset: const Offset(0, 2),
+                  )
+                ]
+              : [],
+        ),
+        child: Center(
+          child: Text(
+            label,
+            style: GoogleFonts.poppins(
+              fontWeight: FontWeight.bold,
+              fontSize: 14,
+              color: isActive ? AppColors.primaryColor : AppColors.textColorSecondary,
+            ),
           ),
         ),
       ),
